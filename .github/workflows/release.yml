@@ -1,4 +1,4 @@
-name: Build and Release v0.1.1
+name: Build and Release
 
 on:
   push:
@@ -16,7 +16,7 @@ jobs:
     name: Build Native (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
-      fail-fast: false 
+      fail-fast: false
       matrix:
         include:
           - os: macos-14
@@ -28,12 +28,20 @@ jobs:
       - name: Checkout Source Code
         uses: actions/checkout@v4
 
-      # --- RUST SETUP & CACHE ---
+      # --- RUST SETUP & CACHE (macOS / Linux-style) ---
       - name: Install Rust
+        if: runner.os != 'Windows'
         uses: dtolnay/rust-toolchain@stable
-      
+
       - name: Rust Cache
-        uses: Swatinem/rust-cache@v2
+        if: runner.os != 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
       # --- MACOS SETUP & BUNDLE ---
       - name: Install GTK4 & Dylibbundler (macOS)
@@ -52,7 +60,18 @@ jobs:
             mingw-w64-ucrt-x86_64-rust
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-ntldd
             zip
+
+      - name: Restore Cargo Cache (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: Windows-ucrt64-cargo-${{ hashFiles('**/Cargo.lock') }}
 
       # --- COMPILATION ---
       - name: Build Release Binary (macOS)
@@ -62,7 +81,10 @@ jobs:
       - name: Build Release Binary (Windows)
         if: runner.os == 'Windows'
         shell: msys2 {0}
-        run: cargo build --release
+        run: |
+          export PATH="/ucrt64/bin:$PATH"
+          export PKG_CONFIG_PATH="/ucrt64/lib/pkgconfig"
+          cargo build --release
 
       # --- MACOS PACKAGING (.app Bundle) ---
       - name: Package macOS .app Bundle
@@ -71,10 +93,11 @@ jobs:
           mkdir -p FARxPlus.app/Contents/MacOS
           mkdir -p FARxPlus.app/Contents/Resources
           mkdir -p FARxPlus.app/Contents/Frameworks
-          
+
           cp target/release/FARxPlus FARxPlus.app/Contents/MacOS/FARxPlus
           if [ -d "assets" ]; then cp -r assets/* FARxPlus.app/Contents/Resources/; fi
-          
+
+          RELEASE_VERSION="${GITHUB_REF_NAME#v}"
           cat <<EOF > FARxPlus.app/Contents/Info.plist
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -87,17 +110,17 @@ jobs:
               <key>CFBundleName</key>
               <string>FARxPlus</string>
               <key>CFBundleVersion</key>
-              <string>0.1.0</string>
+              <string>${RELEASE_VERSION}</string>
               <key>CFBundlePackageType</key>
               <string>APPL</string>
               <key>CFBundleShortVersionString</key>
-              <string>0.1.0</string>
+              <string>${RELEASE_VERSION}</string>
               <key>CFBundleIconFile</key>
               <string>AppIcon.icns</string>
           </dict>
           </plist>
           EOF
-          
+
           dylibbundler -od -b -x FARxPlus.app/Contents/MacOS/FARxPlus -d FARxPlus.app/Contents/Frameworks/ -p @executable_path/../Frameworks/
           zip -r ${{ matrix.artifact_name }} FARxPlus.app
 
@@ -106,17 +129,19 @@ jobs:
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
-          mkdir FARxPlus-Windows
+          mkdir -p FARxPlus-Windows/share/glib-2.0/schemas
           cp target/release/FARxPlus.exe FARxPlus-Windows/FARxPlus.exe
           if [ -d "assets" ]; then cp -r assets FARxPlus-Windows/; fi
-          ldd target/release/FARxPlus.exe | grep '\/ucrt64.*\.dll' -o | xargs -I{} cp "{}" FARxPlus-Windows/
+
+          if command -v ntldd >/dev/null 2>&1; then
+            ntldd -R target/release/FARxPlus.exe               | grep -oiE '[A-Z]:\\msys64\\ucrt64\\bin\\[^ ]*\.dll'               | sort -u               | xargs -I{} cygpath -u "{}"               | xargs -I{} cp "{}" FARxPlus-Windows/
+          else
+            ldd target/release/FARxPlus.exe               | grep -o '/ucrt64[^ ]*\.dll'               | sort -u               | xargs -I{} cp "{}" FARxPlus-Windows/
+          fi
 
           # Bundle GSettings schemas so the app never hits
           # "No GSettings schemas are installed on the system" on Windows.
-          # src/main.rs sets GSETTINGS_SCHEMA_DIR to <exe_dir>/share/glib-2.0/schemas.
-          mkdir -p FARxPlus-Windows/share/glib-2.0/schemas
           cp /ucrt64/share/glib-2.0/schemas/gschemas.compiled FARxPlus-Windows/share/glib-2.0/schemas/
-          # Also copy the raw .xml schemas for tooling/debugging (harmless if absent)
           cp /ucrt64/share/glib-2.0/schemas/*.gschema.xml FARxPlus-Windows/share/glib-2.0/schemas/ 2>/dev/null || true
           test -s FARxPlus-Windows/share/glib-2.0/schemas/gschemas.compiled
 
@@ -148,7 +173,13 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Rust Cache
-        uses: Swatinem/rust-cache@v2
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: Linux-cargo-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Build Release Binary
         run: cargo build --release
@@ -158,16 +189,13 @@ jobs:
           mkdir -p AppDir/usr/bin
           mkdir -p AppDir/usr/share/applications
           mkdir -p AppDir/usr/share/icons/hicolor/scalable/apps
-          
-          # Copy Binary
+
           cp target/release/FARxPlus AppDir/usr/bin/FARxPlus
-          
-          # Copy Linux Icon (Assuming you have an SVG in assets)
-          if [ -f "assets/icon.svg" ]; then 
+
+          if [ -f "assets/icon.svg" ]; then
             cp assets/icon.svg AppDir/usr/share/icons/hicolor/scalable/apps/com.fourskl.farxplus.svg
           fi
-          
-          # Create Desktop File
+
           cat <<EOF > AppDir/usr/share/applications/com.fourskl.farxplus.desktop
           [Desktop Entry]
           Name=FARxPlus
@@ -183,12 +211,10 @@ jobs:
         env:
           OUTPUT: FARxPlus-linux-amd64.AppImage
         run: |
-          # Download linuxdeploy and GTK plugin
           wget -c -nv "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage"
           wget -c -nv "https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh"
           chmod +x linuxdeploy-x86_64.AppImage linuxdeploy-plugin-gtk.sh
-          
-          # Run linuxdeploy
+
           export UPD_INFO="gh-releases-zsync|az|FARxPlus|latest|FARxPlus-linux-amd64.AppImage.zsync"
           ./linuxdeploy-x86_64.AppImage --appdir AppDir --plugin gtk --output appimage
 
@@ -204,7 +230,7 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: [build-native, build-appimage]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Download all workflow run artifacts
         uses: actions/download-artifact@v4
