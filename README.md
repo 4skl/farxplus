@@ -8,12 +8,20 @@ Before building the project with Cargo, you must have the native GTK4 developmen
 
 ### Windows
 
-Use [MSYS2](https://www.msys2.org/) to install the required MinGW-w64 packages. Open the **MSYS2 MinGW64** (or UCRT64) terminal and run:
+Use [MSYS2](https://www.msys2.org/) to install the required **UCRT64** packages. Open the **MSYS2 UCRT64** terminal and run:
 
 ```bash
-pacman -S mingw-w64-x86_64-gtk4 mingw-w64-x86_64-pkgconf
+pacman -S --needed mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-rust mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf
 ```
-*Note: Make sure your Rust toolchain is configured for the GNU ABI (`x86_64-pc-windows-gnu`) so it can interface with the MSYS2 libraries.*
+*Note:* Build natively inside the UCRT64 shell using MSYS2's `cargo` / `rustc` (do not pass `--target x86_64-pc-windows-gnu` or `x86_64-pc-windows-gnullvm`, and keep `/ucrt64/bin` ahead of Windows `rustup` shims on `PATH` so Cargo does not invoke MSVC `link.exe`).
+
+> **Runtime DLLs & GSettings schemas:** GTK4 requires its UCRT64 runtime DLLs and compiled GSettings schemas alongside the executable when running outside MSYS2. Release zips bundle them automatically (including `share/glib-2.0/schemas/gschemas.compiled`). When running a dev build directly on Windows and you see `GLib-GIO-ERROR: No GSettings schemas are installed on the system`, copy the schemas from your MSYS2 sysroot next to the executable:
+
+```powershell
+# from a UCRT64 shell, run once next to target\release\FARxPlus.exe
+
+Copy-Item C:\msys64\ucrt64\share\glib-2.0\schemas -Destination target\release\share\glib-2.0 -Recurse
+```
 
 ### Linux
 

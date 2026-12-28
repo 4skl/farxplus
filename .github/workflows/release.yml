@@ -1,4 +1,4 @@
-name: Build and Release v0.1.0
+name: Build and Release v0.1.1
 
 on:
   push:
@@ -110,6 +110,16 @@ jobs:
           cp target/release/FARxPlus.exe FARxPlus-Windows/FARxPlus.exe
           if [ -d "assets" ]; then cp -r assets FARxPlus-Windows/; fi
           ldd target/release/FARxPlus.exe | grep '\/ucrt64.*\.dll' -o | xargs -I{} cp "{}" FARxPlus-Windows/
+
+          # Bundle GSettings schemas so the app never hits
+          # "No GSettings schemas are installed on the system" on Windows.
+          # src/main.rs sets GSETTINGS_SCHEMA_DIR to <exe_dir>/share/glib-2.0/schemas.
+          mkdir -p FARxPlus-Windows/share/glib-2.0/schemas
+          cp /ucrt64/share/glib-2.0/schemas/gschemas.compiled FARxPlus-Windows/share/glib-2.0/schemas/
+          # Also copy the raw .xml schemas for tooling/debugging (harmless if absent)
+          cp /ucrt64/share/glib-2.0/schemas/*.gschema.xml FARxPlus-Windows/share/glib-2.0/schemas/ 2>/dev/null || true
+          test -s FARxPlus-Windows/share/glib-2.0/schemas/gschemas.compiled
+
           zip -r ${{ matrix.artifact_name }} FARxPlus-Windows/
 
       # --- UPLOAD ARTIFACTS FOR STAGING ---
