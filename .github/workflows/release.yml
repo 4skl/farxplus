@@ -129,14 +129,29 @@ jobs:
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
+          set -e
           mkdir -p FARxPlus-Windows/share/glib-2.0/schemas
           cp target/release/FARxPlus.exe FARxPlus-Windows/FARxPlus.exe
           if [ -d "assets" ]; then cp -r assets FARxPlus-Windows/; fi
 
+          copied=0
           if command -v ntldd >/dev/null 2>&1; then
-            ntldd -R target/release/FARxPlus.exe               | grep -oiE '[A-Z]:\\msys64\\ucrt64\\bin\\[^ ]*\.dll'               | sort -u               | xargs -I{} cygpath -u "{}"               | xargs -I{} cp "{}" FARxPlus-Windows/
-          else
-            ldd target/release/FARxPlus.exe               | grep -o '/ucrt64[^ ]*\.dll'               | sort -u               | xargs -I{} cp "{}" FARxPlus-Windows/
+            while IFS= read -r win_path; do
+              dll_path=$(cygpath -u "$win_path" 2>/dev/null || true)
+              if [ -n "$dll_path" ] && [[ "$dll_path" == /ucrt64/*.dll ]] && [ -f "$dll_path" ]; then
+                cp -n "$dll_path" FARxPlus-Windows/
+                copied=$((copied + 1))
+              fi
+            done < <(ntldd -R target/release/FARxPlus.exe 2>/dev/null | grep -oiE '[A-Z]:\\[^[:space:]]*ucrt64[^[:space:]]*\.dll' | sort -u)
+          fi
+
+          if [ "$copied" -eq 0 ]; then
+            ldd target/release/FARxPlus.exe \
+              | grep -o '/ucrt64[^[:space:]]*\.dll' \
+              | sort -u \
+              | while IFS= read -r dll_path; do
+                  [ -f "$dll_path" ] && cp -n "$dll_path" FARxPlus-Windows/
+                done
           fi
 
           # Bundle GSettings schemas so the app never hits
@@ -144,6 +159,7 @@ jobs:
           cp /ucrt64/share/glib-2.0/schemas/gschemas.compiled FARxPlus-Windows/share/glib-2.0/schemas/
           cp /ucrt64/share/glib-2.0/schemas/*.gschema.xml FARxPlus-Windows/share/glib-2.0/schemas/ 2>/dev/null || true
           test -s FARxPlus-Windows/share/glib-2.0/schemas/gschemas.compiled
+          ls -la FARxPlus-Windows/*.dll | head -n 20 || true
 
           zip -r ${{ matrix.artifact_name }} FARxPlus-Windows/
 
