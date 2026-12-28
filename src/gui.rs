@@ -488,6 +488,9 @@ pub fn build_ui(app: &Application) {
         if let Some(idx) = s.active_idx {
             let dialog = gtk::FileDialog::new();
             dialog.set_initial_name(Some(&s.archives[idx].display_name));
+            // Explicit (empty) filter list: keeps the chooser on GTK's generic
+            // path instead of the native-win32 GSettings path.
+            dialog.set_filters(Some(&gio::ListStore::new::<gtk::FileFilter>()));
             if let Some(dir) = &s.last_browsed_dir { dialog.set_initial_folder(Some(&gio::File::for_path(dir))); }
             let archive_clone = s.archives[idx].clone();
             drop(s);
@@ -562,6 +565,9 @@ pub fn build_ui(app: &Application) {
                 
                 let dialog = gtk::FileDialog::new();
                 dialog.set_title("Extract To...");
+                // Explicit (empty) filter list: keeps the chooser on GTK's
+                // generic path instead of the native-win32 GSettings path.
+                dialog.set_filters(Some(&gio::ListStore::new::<gtk::FileFilter>()));
                 if let Some(dir) = &s.last_browsed_dir { dialog.set_initial_folder(Some(&gio::File::for_path(dir))); }
                 drop(s);
 
@@ -613,6 +619,9 @@ pub fn build_ui(app: &Application) {
         let target_dir = get_target_dir(sel_model);
         
         let dialog = gtk::FileDialog::new();
+        // Explicit (empty) filter list: keeps the chooser on GTK's generic
+        // path instead of the native-win32 GSettings path.
+        dialog.set_filters(Some(&gio::ListStore::new::<gtk::FileFilter>()));
         if let Some(dir) = &s.last_browsed_dir { dialog.set_initial_folder(Some(&gio::File::for_path(dir))); }
         drop(s);
 

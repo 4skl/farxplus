@@ -11,10 +11,74 @@ use gtk4 as gtk;
 use gtk::prelude::*;
 use gio::ApplicationFlags;
 
+/// Makes bundled GSettings schemas visible to GLib on Windows.
+///
+/// The Windows release zip ships the compiled schemas in
+/// `<exe_dir>\share\glib-2.0\schemas\` (copied from the MSYS2 sysroot by CI).
+/// Without this, GTK/GIO cannot find any schemas and aborts the process with
+/// `GLib-GIO-ERROR: No GSettings schemas are installed on the system` when a
+/// file chooser (or anything else) creates a GSettings object.
+///
+/// Must be called before any GTK/GIO code runs. No-op on Linux/macOS, where
+/// schemas are already available through system data directories.
+fn configure_gsettings_schemas() {
+    #[cfg(target_os = "windows")]
+    {
+        let Ok(exe) = std::env::current_exe() else { return; };
+        let Some(exe_dir) = exe.parent() else { return; };
+
+        let schema_dir = exe_dir.join("share").join("glib-2.0").join("schemas");
+        if !schema_dir.join("gschemas.compiled").is_file() {
+            // No bundled schemas (e.g. dev run next to the MSYS2 sysroot);
+            // GLib's system defaults apply.
+            return;
+        }
+
+        let schema_dir_str = schema_dir.to_string_lossy().to_string();
+        let share_dir_str = exe_dir.join("share").to_string_lossy().to_string();
+
+        // GSETTINGS_SCHEMA_DIR is a ';' separated list of schema directories on
+        // Windows; put ours first so the bundled gschemas.compiled wins.
+        // SAFETY: called once at startup, single-threaded, before any GTK/GIO
+        // or worker threads exist; required on edition 2024 where set_var is unsafe.
+        let existing = std::env::var("GSETTINGS_SCHEMA_DIR").unwrap_or_default();
+        let schema_dirs = if existing.is_empty() {
+            schema_dir_str
+        } else {
+            format!("{schema_dir_str};{existing}")
+        };
+        // SAFETY: see comment above.
+        unsafe {
+            std::env::set_var("GSETTINGS_SCHEMA_DIR", schema_dirs);
+        }
+
+        // Also expose the bundled `share/` tree via XDG_DATA_DIRS so GIO/GTK
+        // can resolve other data files (icons, .desktop, mime info, ...) if
+        // they are ever bundled alongside the schemas.
+        let existing = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
+        let data_dirs = if existing.is_empty() {
+            share_dir_str
+        } else {
+            format!("{share_dir_str}:{existing}")
+        };
+        // SAFETY: see comment above.
+        unsafe {
+            std::env::set_var("XDG_DATA_DIRS", data_dirs);
+        }
+    }
+
+    // On Linux/macOS the schemas come from system paths; nothing to do.
+}
+
 fn main() -> glib::ExitCode {
     // Set global app name for the OS taskbars, docks, and about dialogs
     gtk::glib::set_application_name("FARxPlus");
     gtk::glib::set_prgname(Some("FARxPlus"));
+
+    // Must happen before any GTK/GIO code touches GSettings (e.g. the native
+    // file choosers), otherwise Windows aborts with:
+    //   GLib-GIO-ERROR: No GSettings schemas are installed on the system
+    configure_gsettings_schemas();
 
     let cli_args = Cli::parse();
 
